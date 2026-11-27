@@ -6132,7 +6132,7 @@ function New-PsAvdSessionHost {
 
         #URI updated on : 07/22/2026
         #To Get the latest version of the zip by looking in the Resource Group Deployement
-        #$avdModuleLocation = ((Get-AzWvdHostPool).ResourcegroupName | ForEach-Object -Process { Get-AzResourceGroupDeployment -ResourceGroupName $_} | Where-Object -FilterScript { $_.Parameters } | Foreach-Object -Process { $_.Parameters["artifactsLocation"]} | Sort-Object -Property Value -Descending | Select-Object -First 1).Value
+        #$avdModuleLocation = Get-AzWvdHostPool | ForEach-Object -Process { (Get-AzWvdSessionHost -ResourceGroupName $_.ResourceGroupName -HostPoolName $_.Name) | ForEach-Object -Process { $AzResource = Get-AzResource -ResourceId $_.ResourceId; ((Get-AzVMExtension -ResourceGroupName $AzResource.ResourceGroupName -VMName $AzResource.Name -ErrorAction Ignore | Where-Object -FilterScript { $_.ExtensionType -eq "DSC"}).PublicSettings | ConvertFrom-Json -ErrorAction Ignore).ModulesUrl } }
         $avdModuleLocation = "https://wvdportalstorageblob.blob.core.windows.net/galleryartifacts/Configuration_1.0.03448.1358.zip"
         #$avdModuleLocation = "https://raw.githubusercontent.com/Azure/RDS-Templates/refs/heads/master/ARM-wvd-templates/DSC/Configuration.zip"
         $avdExtensionName = "DSC"
@@ -6188,7 +6188,7 @@ function New-PsAvdSessionHost {
     }
     else {
         #URI updated on : 07/22/2026
-        #$avdModuleLocation = Get-AzWvdHostPool | ForEach-Object -Process { (Get-AzWvdSessionHost -ResourceGroupName $_.ResourceGroupName -HostPoolName $_.Name) | ForEach-Object -Process { $AzResource = Get-AzResource -ResourceId $_.ResourceId; ((Get-AzVMExtension -ResourceGroupName $AzResource.ResourceGroupName -VMName $AzResource.Name -ErrorAction Ignore | Where-Object -FilterScript { $_.Name -eq "Microsoft.PowerShell.DSC"}).PublicSettings | ConvertFrom-Json -ErrorAction Ignore).ModulesUrl } }
+        #$avdModuleLocation = Get-AzWvdHostPool | ForEach-Object -Process { (Get-AzWvdSessionHost -ResourceGroupName $_.ResourceGroupName -HostPoolName $_.Name) | ForEach-Object -Process { $AzResource = Get-AzResource -ResourceId $_.ResourceId; ((Get-AzVMExtension -ResourceGroupName $AzResource.ResourceGroupName -VMName $AzResource.Name -ErrorAction Ignore | Where-Object -FilterScript { $_.ExtensionType -eq "DSC"}).PublicSettings | ConvertFrom-Json -ErrorAction Ignore).ModulesUrl } }
         $avdModuleLocation = "https://www.laurentvanacker.com/downloads/AVD/AgentDSC.2026.6.3.1.zip"
         $avdExtensionName = "DSC"
         $avdExtensionPublisher = "Microsoft.Powershell"
