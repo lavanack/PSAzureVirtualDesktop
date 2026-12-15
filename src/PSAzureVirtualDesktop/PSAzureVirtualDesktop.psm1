@@ -513,6 +513,7 @@ class HostPool {
     }
 
     [HostPool] SetVMSourceImageId([string] $VMSourceImageId) {
+        # A nonempty gallery image ID takes precedence over the stored marketplace image fields.
         $this.VMSourceImageId = $VMSourceImageId
         $this.RefreshNames()
         return $this
@@ -753,6 +754,7 @@ class PooledHostPool : HostPool {
 
 
     [PooledHostPool]EnableOneDriveForKnownFolders() {
+        # Entra-only join leaves the FSLogix flag unchanged; AD and Hybrid join clear it.
         if ($this.IsActiveDirectoryJoined() -or $this.IsHybridJoined()) {
             $this.OneDriveForKnownFolders = $true
             $this.FSLogix = $false
@@ -880,6 +882,7 @@ class PooledHostPool : HostPool {
         }
 
         if ($this.FSLogixCloudCache) {
+            # Without a paired Azure region, the fallback name points to the local profile store.
             if ([string]::IsNullOrEmpty($this.PairedRegion)) {
                 $this.FSLogixCloudCachePairedPooledHostPoolFSLogixStorageAccountName = $this.GetFSLogixStorageAccountName()
             }
@@ -2235,6 +2238,7 @@ function New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI {
 
     [array] $Children = @()
     if ($PSCmdlet.ParameterSetName -eq "Enable") {
+        # Graph expects option item IDs in the payload, not their display names or underlying values.
         $value = ($Setting.options | Where-Object -FilterScript { $_.Name -eq "Enabled" }).itemId
         #$ChildSettings = $Settings | Where-Object -FilterScript { $_.id -eq $Setting.options.dependedOnBy.dependedOnBy }
         $ChildSettings = $Settings | Where-Object -FilterScript { $_.id -in $Setting.options.dependedOnBy.dependedOnBy }
@@ -2268,6 +2272,7 @@ function New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI {
             }
             elseif ($CurrentChildSetting.'@odata.type' -eq '#microsoft.graph.deviceManagementConfigurationSettingGroupCollectionDefinition') {
                 if ($SettingValue -is [hashtable]) {
+                    # Each dictionary entry becomes a group containing separate key and value settings.
                     $KeySettingDefinitionId = $CurrentChildSetting.dependedOnBy.dependedOnBy | Where-Object { $_ -match "_key$" }
                     $ValueSettingDefinitionId = $CurrentChildSetting.dependedOnBy.dependedOnBy | Where-Object { $_ -match "value$" }
                     [array] $groupSettingCollectionValue = foreach ($CurrentKey in $SettingValue.Keys) {
@@ -2335,6 +2340,7 @@ function New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI {
                 }
             }
         }
+        # An empty foreach result is $null; the Graph payload requires an empty children array.
         if ($null -eq $Children) {
             $Children = @()
         }
@@ -2400,6 +2406,7 @@ function Add-PsAvdCategoryFullPath {
 
     $ChildCategories = $Categories | Where-Object { $_.parentCategoryId -eq $ParentCategory.id }
     foreach ($CurrentChildCategory in $ChildCategories) {
+        # Add-Member updates the original category objects, so callers retain the computed paths.
         $CurrentChildCategory = $CurrentChildCategory | Add-Member -NotePropertyMembers @{ FullPath = $("{0}\{1}" -f $ParentCategory.FullPath, $CurrentChildCategory.displayName) } -PassThru
         Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Current Child Category Full Path: $($CurrentChildCategory.FullPath)"
         Add-PsAvdCategoryFullPath -Categories $Categories -ParentCategory $CurrentChildCategory
@@ -4456,6 +4463,8 @@ function New-PsAvdPrivateEndpointSetup {
     #$MutexName = "PrivateEndpointMutex"
     $PrivateEndpointName = "pep-{0}-{1}" -f $($AzResource.Name -replace "\W"), $PrivateEndpointSubnet.Name
     $MutexName = $PrivateEndpointName
+    # Serialize lookup and creation for this endpoint across local deployment workers.
+    # This named OS mutex does not coordinate deployments running on different machines.
     $PrivateEndpointMutex = New-Object System.Threading.Mutex($false, $MutexName)
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Creating the '$MutexName' mutex"
 
@@ -4555,6 +4564,8 @@ function New-PsAvdPrivateEndpointSetup {
             Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Waiting for the '$MutexName' mutex lock to be released"
             if ($PrivateDnsZoneGroupMutex.WaitOne()) {         
 
+                # Replace the existing zone group to apply the selected DNS zone configuration.
+                # The endpoint-specific lock also covers the gap between removal and recreation.
                 $PrivateDnsZoneGroup = Get-AzPrivateDnsZoneGroup -ResourceGroupName $ResourceGroupName -PrivateEndpointName $PrivateEndpointName
                 if ($PrivateDnsZoneGroup) {
                     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Removing the already existing Private DNS Zone Group for the Specified Private Endpoint '$PrivateEndpointName' (in the '$ResourceGroupName' Resource Group)"
@@ -6348,6 +6359,7 @@ function Get-PsAvdNextSessionHostName {
 
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] `$HostPoolId: $HostPoolId"
     $HostPool = Get-AzResource -ResourceId $HostPoolId
+    # These names are a snapshot, not reservations; concurrent callers can select the same indexes.
     $ExistingSessionHostNames = (Get-AzWvdSessionHost -ResourceGroupName $HostPool.ResourceGroupName -HostPoolName $HostPool.Name).ResourceId -replace ".+/"
     $ExistingSessionHostNamesWithSameNamePrefix = $ExistingSessionHostNames -match "$NamePrefix-"
     if (-not([string]::IsNullOrEmpty($ExistingSessionHostNamesWithSameNamePrefix))) {
@@ -7007,6 +7019,7 @@ function Copy-PsAvdHelperScript {
     if ($Credential) {
         Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Credential was specified"
         $Items = foreach ($CurrentComputerName in $ComputerName) {
+            # Authenticate to the administrative SMB share; this branch does not use WinRM.
             $Path = Join-Path -Path $("\\{0}" -f $CurrentComputerName) -ChildPath $($Destination -replace ":", "$")
             $Root = $Path -replace "\$.*", "$"
             #From https://devblogs.microsoft.com/scripting/generate-random-letters-with-powershell/
@@ -7184,6 +7197,8 @@ function Wait-PsAvdRunPowerShell {
         $Jobs | Wait-Job | Out-Null
         #Write-Host "Job State: $($Jobs.State -join ', ')" 
         Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Job State:`r`n$($Jobs | Group-Object State -NoElement | Out-String)"  
+        # Collection comparison returns any non-Completed states, so one such job triggers a retry.
+        # Readiness is based on job state, not on receiving the remote script's returned value.
         if ($Jobs.State -ne "Completed") {
             Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Sleeping $Seconds Seconds"
             Start-Sleep -Seconds $Seconds
