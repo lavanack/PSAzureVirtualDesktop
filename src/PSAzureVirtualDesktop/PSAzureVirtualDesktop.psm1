@@ -22,6 +22,7 @@ enum JoinMode {
 # Describes where user identities live.
 # - Hybrid: identities exist on-premises and are synced to the cloud.
 # - CloudOnly: identities exist only in Microsoft Entra ID.
+# - External: identities are external to the host pool's Microsoft Entra tenant.
 enum IdentityModel {
     Hybrid
     CloudOnly
@@ -126,8 +127,8 @@ class HostPool {
         }
     }
     
-    # Builds (once) the location -> short-name lookup table by combining Azure locations
-    # with the Azure Naming Tool reference data published on GitHub.
+    # Caches resource-type naming abbreviations and length limits from the Azure Naming Tool,
+    # excluding entries marked for Linux.
     hidden static BuildAzureResourceTypeShortNameHashtable() {
         if ($null -eq [HostPool]::AzResourceTypeShortNameHT) {
             $ANTResourceType = Invoke-RestMethod -Uri https://raw.githubusercontent.com/mspnp/AzureNamingTool/refs/heads/main/src/repository/resourcetypes.json 
@@ -142,8 +143,8 @@ class HostPool {
         }
     }
     
-    # Builds (per location) the list of VM SKUs that support ephemeral OS disks and whether the
-    # resource disk and/or cache disk are large enough to hold an OS image of the given size.
+    # Caches eligible VM SKUs per location, using the image size supplied on the first lookup.
+    # Later lookups for the same location reuse that result, even if the image size changes.
     hidden static BuildAzureEphemeralOsDiskSkuHashtable([String] $Location, [uint16]$OSImageSizeInGB) {
         if (($null -eq [HostPool]::AzEphemeralOsDiskSkuHT) -or (-not([HostPool]::AzEphemeralOsDiskSkuHT.ContainsKey($Location)))) {
             #Based on https://learn.microsoft.com/en-us/azure/virtual-machines/ephemeral-os-disks-faq
@@ -1117,12 +1118,15 @@ $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
 .DESCRIPTION
     Verifies an existing Azure session by requesting an access token; if none is present it prompts
     an interactive Connect-AzAccount. It then verifies a Microsoft Graph session by issuing a test
-    call and, if that fails, connects to Microsoft Graph requesting all of the scopes required by
-    this module (application, device, Intune configuration, directory and group management, etc.).
+    device query and, if that fails, connects to Microsoft Graph requesting the configured scopes
+    for application, device, Intune, directory, group and mobility-management operations.
 .EXAMPLE
     Connect-PsAvdAzure
+    Reuses working sessions or prompts for authentication when a connection check fails.
 .NOTES
-    Used as a prerequisite before any Azure/Graph operation performed by the module.
+    Run before operations that require Azure or Microsoft Graph access. Connection checks do not
+    verify every permission needed by later operations. Confirm the active Azure subscription
+    and Microsoft Graph tenant before creating or modifying resources.
 #>
 function Connect-PsAvdAzure {
     [CmdletBinding(PositionalBinding = $false)]
@@ -2197,10 +2201,13 @@ function Set-PsAvdGroupPolicyDefinitionSettingViaGraphAPI {
     The full set of available setting definitions, used to resolve dependent child settings.
 .PARAMETER SettingValue
     The value to apply. Can be a scalar, an array or a hashtable for multi-valued settings.
-.PARAMETER Enable / Disable
-    Selects whether the setting is enabled (with values) or disabled.
+.PARAMETER Enable
+    Builds the enabled setting and its dependent values. Enable is the default parameter set.
+.PARAMETER Disable
+    Builds the disabled setting without dependent child settings. Cannot be combined with Enable.
 .OUTPUTS
-    An ordered hashtable representing the setting, ready to be embedded in a configuration policy.
+    System.Collections.Specialized.OrderedDictionary
+    The setting structure to embed in a configuration policy; not a serialized JSON string.
 #>
 function New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI {
     [CmdletBinding(DefaultParameterSetName = 'Enable', PositionalBinding = $false)]
@@ -2902,6 +2909,8 @@ function New-PsAvdFSLogixIntuneSettingsCatalogConfigurationPolicyViaGraphAPI {
     Name of the host pool; used to locate the devices group and to name the policy.
 .PARAMETER Watermarking
     When set, enables the AVD watermarking policy settings.
+.PARAMETER StorageEndpointSuffix
+    Azure Storage endpoint suffix used to build exclusion paths. Defaults to core.windows.net.
 #>
 function New-PsAvdAvdIntuneSettingsCatalogConfigurationPolicyViaGraphAPI {
     [CmdletBinding(PositionalBinding = $false)]
@@ -3499,8 +3508,10 @@ function Import-PsAvdFSLogixADMXViaCmdlet {
     The target group policy configuration to update.
 .PARAMETER Value
     The value(s) to apply when enabling. Can be an int, a string or a hashtable for multi-valued settings.
-.PARAMETER Enable / Disable
-    Whether the setting should be enabled (with values) or disabled.
+.PARAMETER Enable
+    Enables the definition with the supplied presentation values. Enable is the default parameter set.
+.PARAMETER Disable
+    Disables the definition and clears its presentation values. Cannot be combined with Enable.
 #>
 function Set-PsAvdGroupPolicyDefinitionSettingViaCmdlet {
     [CmdletBinding(DefaultParameterSetName = 'Enable', PositionalBinding = $false)]
@@ -4848,21 +4859,40 @@ function New-PsAvdHostPoolCredentialKeyVault {
 #Based from https://adamtheautomator.com/powershell-random-password/
 <#
 .SYNOPSIS
-    Generates a random password that satisfies Azure VM complexity requirements.
+    Generates a random password and checks its character classes against a local rule set.
 .DESCRIPTION
     Produces a password of random length within the given bounds, either locally (via
     System.Web.Security.Membership) or from the online DinoPass service, retrying until it contains
-    upper/lower/digit/non-alphanumeric characters and is not one of the prohibited weak passwords.
-.PARAMETER minLength / maxLength
-    Lower/upper bounds (inclusive of min, exclusive of max) for the generated length.
+    characters matching the letter, digit and non-word patterns and is not in the local prohibited
+    password list. The letter checks use PowerShell's case-insensitive -match operator, so they do
+    not independently enforce both uppercase and lowercase characters.
+.PARAMETER minLength
+    Inclusive minimum password length, from 12 to 122 characters. Defaults to 12.
+.PARAMETER maxLength
+    Exclusive maximum password length, from 13 to 123 characters. Must exceed minLength.
+    Defaults to 15, which produces passwords of 12, 13 or 14 characters with the default minimum.
 .PARAMETER AsSecureString
     Return the password as a SecureString instead of plain text.
 .PARAMETER ClipBoard
     Copy the generated password to the clipboard.
 .PARAMETER nonAlphaChars
-    Minimum number of non-alphanumeric characters (local generation only).
+    Minimum number of non-alphanumeric characters requested from the local generator. Defaults
+    to 3 and must be suitable for the selected password length. Not available with Online.
 .PARAMETER Online
-    Use the DinoPass online generator instead of local generation.
+    Retrieve the password from DinoPass over HTTPS instead of generating it locally. The service
+    generates and returns the password; AsSecureString only changes its local return type.
+.OUTPUTS
+    System.String
+    The generated password, unless AsSecureString is specified.
+    System.Security.SecureString
+    The generated password when AsSecureString is specified.
+.EXAMPLE
+    New-RandomPassword -minLength 20 -maxLength 25 -AsSecureString
+    Generates a local password of 20 to 24 characters and returns it as a SecureString.
+.NOTES
+    Local generation requires System.Web.Security.Membership, available in Windows PowerShell
+    on .NET Framework. ClipBoard exposes the password to the local clipboard. The local checks
+    do not guarantee that the password satisfies every target service's password policy.
 #>
 function New-RandomPassword {
     [CmdletBinding(PositionalBinding = $false, DefaultParameterSetName = 'GeneratePassword')]
@@ -5874,8 +5904,9 @@ function Get-AzVMCompute {
 .DESCRIPTION
     Builds one session host VM from either a marketplace image (Image parameter set) or an Azure
     Compute Gallery image (ACG parameter set), joins it to AD or Microsoft Entra ID, applies the
-    AVD agent registration token and optional custom configuration script, and supports ephemeral
-    OS disk placement, Spot, hibernation and Intune enrolment.
+    AVD agent registration token and optional custom configuration script, and configures Spot,
+    hibernation or Intune enrolment when requested. The active disk configuration creates a managed
+    OS disk; the ephemeral OS disk branches are currently commented out.
 .PARAMETER HostPoolId
     Resource id of the target host pool.
 .PARAMETER VMName
@@ -5886,14 +5917,21 @@ function Get-AzVMCompute {
     Key Vault holding the local admin / AD-join credentials.
 .PARAMETER RegistrationInfoToken
     AVD agent registration token used to join the host pool.
-.PARAMETER OUPath / DomainName
-    Target AD OU distinguished name and domain for domain join (when applicable).
+.PARAMETER OUPath
+    Distinguished name of the target AD organizational unit for domain-joined session hosts.
+.PARAMETER DomainName
+    AD DNS domain name used for domain join. Not used when IsMicrosoftEntraIdJoined is specified.
 .PARAMETER SubnetId
     Subnet resource id to attach the VM NIC to.
 .PARAMETER VMSize
     VM SKU (default Standard_D2s_v5).
-.PARAMETER ImagePublisherName / ImageOffer / ImageSku
-    Marketplace image reference (Image parameter set).
+.PARAMETER ImagePublisherName
+    Marketplace image publisher in the Image parameter set. Defaults to microsoftwindowsdesktop.
+.PARAMETER ImageOffer
+    Marketplace image offer in the Image parameter set. Defaults to office-365.
+.PARAMETER ImageSku
+    Marketplace image SKU in the Image parameter set. Defaults to win11-25h2-avd-m365.
+    The latest image version is selected.
 .PARAMETER VMSourceImageId
     Azure Compute Gallery image id (ACG parameter set).
 .PARAMETER Location
@@ -5901,7 +5939,25 @@ function Get-AzVMCompute {
 .PARAMETER CustomConfigurationScriptUrl
     Optional URL of a custom post-deployment configuration script.
 .PARAMETER DiffDiskPlacement
-    Ephemeral OS disk placement option (None/CacheDisk/ResourceDisk).
+    Requested ephemeral OS disk placement (None, CacheDisk or ResourceDisk). Currently accepted
+    but not applied: the active implementation always creates a managed OS disk.
+.PARAMETER Tag
+    Hashtable of tags passed to the VM creation command.
+.PARAMETER IsMicrosoftEntraIdJoined
+    Selects Microsoft Entra ID join instead of AD domain join.
+.PARAMETER Spot
+    Creates a Spot VM with no maximum price cap. Spot takes precedence over HibernationEnabled.
+.PARAMETER HibernationEnabled
+    Enables VM hibernation when Spot is not specified. Requires a compatible VM size and image.
+.PARAMETER Intune
+    Requests Intune enrolment through the Entra sign-in extension for Microsoft Entra ID-joined
+    VMs when SessionHostConfiguration is not specified.
+.PARAMETER SessionHostConfiguration
+    Uses the session-host-configuration DSC package instead of the standard registration package.
+.NOTES
+    Requires an authenticated Azure session and access to the supplied Key Vault. Microsoft Entra
+    device operations also require Microsoft Graph access. Creates an enabled daily VM shutdown
+    schedule at 23:00 in the time zone of the machine running this command.
 #>
 function New-PsAvdSessionHost {
     [CmdletBinding(DefaultParameterSetName = 'Image')]
@@ -5978,15 +6034,15 @@ function New-PsAvdSessionHost {
     $NIC = New-AzNetworkInterface -Name $NICName -ResourceGroupName $ResourceGroupName -Location $Location -SubnetId $SubnetId -Force
 
     if ($Spot) {
-        #Create a virtual machine configuration file (As a Spot Intance for saving costs . DON'T DO THAT IN A PRODUCTION ENVIRONMENT !!!)
-        #We have to create a SystemAssignedIdentity for Microsoft Entra ID joined Azure VM but let's do it for all VM
+        # Spot VMs can be evicted; use only for workloads that tolerate interruption.
+        # All VMs receive a system-assigned identity, including those using Entra ID sign-in.
         $VMConfig = New-AzVMConfig -VMName $VMName -VMSize $VMSize -SecurityType TrustedLaunch -IdentityType SystemAssigned -Priority "Spot" -MaxPrice -1
     }
     elseif ($HibernationEnabled) {
         $VMConfig = New-AzVMConfig -VMName $VMName -VMSize $VMSize -SecurityType TrustedLaunch -IdentityType SystemAssigned -HibernationEnabled
     }
     else {
-        #We have to create a SystemAssignedIdentity for Microsoft Entra ID joined Azure VM but let's do it for all VM
+        # Keep the identity configuration consistent across join modes.
         $VMConfig = New-AzVMConfig -VMName $VMName -VMSize $VMSize -SecurityType TrustedLaunch -IdentityType SystemAssigned
     }
     $null = Add-AzVMNetworkInterface -VM $VMConfig -Id $NIC.Id
@@ -6050,7 +6106,7 @@ function New-PsAvdSessionHost {
     $VM = Get-AzVM -ResourceGroup $ResourceGroupName -Name $VMName
     $null = $VM | Start-AzVM #-Name $VMName -ResourceGroupName $ResourceGroupName
 
-    #region Enabling auto-shutdown at 11:00 PM in the user time zome
+    #region Daily shutdown at 23:00 in the deployment machine's time zone
     $SubscriptionId = ($VM.Id).Split('/')[2]
     $ScheduledShutdownResourceId = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroupName/providers/microsoft.devtestlab/schedules/shutdown-computevm-$($VM.Name)"
     $Properties = @{
@@ -6415,7 +6471,7 @@ function Remove-SSO {
     Resolves the next available session host names, then calls New-PsAvdSessionHost for each
     instance - either from a marketplace image or an Azure Compute Gallery image - passing through
     the join, identity, Spot, hibernation, Intune and configuration options. Can run the creations
-    as background jobs with -AsJob.
+    in parallel thread jobs with -AsJob. The command waits for those jobs to finish before returning.
 .PARAMETER HostPoolId
     Resource id of the target host pool.
 .PARAMETER NamePrefix
@@ -6426,15 +6482,51 @@ function Remove-SSO {
     Key Vault holding the local admin / AD-join credentials.
 .PARAMETER RegistrationInfoToken
     AVD agent registration token.
-.PARAMETER OUPath / DomainName / SubnetId
-    AD OU, domain and subnet placement settings.
-.PARAMETER VMSize / ImagePublisherName / ImageOffer / ImageSku / VMSourceImageId
-    VM SKU and image selection (marketplace Image set or Compute Gallery ACG set).
-.PARAMETER CustomConfigurationScriptUrl / DiffDiskPlacement / LogDir / Tag
-    Optional configuration script, ephemeral disk placement, log directory and resource tags.
-.PARAMETER IsMicrosoftEntraIdJoined / Spot / HibernationEnabled / Intune / SessionHostConfiguration / AsJob
-    Switches controlling join type, Spot, hibernation, Intune enrolment, session host configuration
-    and asynchronous (job) execution.
+.PARAMETER OUPath
+    Distinguished name of the target AD organizational unit. Forwarded only when DomainName is also set.
+.PARAMETER DomainName
+    AD DNS domain name for domain join. Forwarded only when OUPath is also set.
+.PARAMETER SubnetId
+    Resource ID of the subnet for the session host network interfaces.
+.PARAMETER VMSize
+    VM size passed to New-PsAvdSessionHost. Defaults to Standard_D2s_v5.
+.PARAMETER ImagePublisherName
+    Marketplace image publisher in the Image parameter set. Defaults to microsoftwindowsdesktop.
+.PARAMETER ImageOffer
+    Marketplace image offer in the Image parameter set. Defaults to office-365.
+.PARAMETER ImageSku
+    Marketplace image SKU in the Image parameter set. Defaults to win11-25h2-avd-m365.
+.PARAMETER VMSourceImageId
+    Azure Compute Gallery image resource ID. Required in the ACG parameter set, which cannot
+    be combined with the marketplace image parameters.
+.PARAMETER CustomConfigurationScriptUrl
+    Optional post-deployment script URL passed to New-PsAvdSessionHost.
+.PARAMETER DiffDiskPlacement
+    Requested ephemeral OS disk placement. Passed through, but New-PsAvdSessionHost currently
+    creates a managed OS disk regardless of this value.
+.PARAMETER LogDir
+    Directory for per-VM output logs when AsJob is specified. Defaults to the current directory.
+    A calling thread job's LogDir value takes precedence when available.
+.PARAMETER Tag
+    Hashtable of tags passed to each VM creation command.
+.PARAMETER IsMicrosoftEntraIdJoined
+    Selects Microsoft Entra ID join instead of AD domain join.
+.PARAMETER Spot
+    Creates Spot VMs and disables HibernationEnabled for this invocation.
+.PARAMETER HibernationEnabled
+    Requests hibernation for compatible VMs. Ignored when Spot is specified.
+.PARAMETER Intune
+    Requests Intune enrolment through New-PsAvdSessionHost for the applicable join configuration.
+.PARAMETER SessionHostConfiguration
+    Selects the session-host-configuration DSC package for each VM.
+.PARAMETER AsJob
+    Creates session hosts in parallel thread jobs and writes each job's output to LogDir.
+    Waits for completion and removes the jobs; does not return job objects for later retrieval.
+.NOTES
+    VMs are created in the host pool's resource group and location. Each VM receives a daily
+    shutdown schedule from New-PsAvdSessionHost, including when AsJob is specified.
+.LINK
+    New-PsAvdSessionHost
 #>
 function Add-PsAvdSessionHost {
     [CmdletBinding(DefaultParameterSetName = 'Image')]
@@ -10431,8 +10523,8 @@ foreach (`$FileShareName in `$FileShareNames) {
                         Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Sleeping 30 seconds"
                         Start-Sleep -Seconds 30
                     }
+                    #endregion
                 } 
-                #endregion
                 #endregion 
             }
             #endregion 
@@ -11652,7 +11744,19 @@ Register-ScheduledTask -TaskName 'Send-FSLogixProfileToastNotification' -InputOb
 .PARAMETER Pester
     Run the Pester validation tests.
 .PARAMETER AsJob
-    Deploy session hosts as background jobs (in parallel).
+    Deploy session hosts in parallel thread jobs. Session host creation waits for these jobs;
+    this switch does not make the entire setup command return immediately.
+.EXAMPLE
+    New-PsAvdHostPoolSetup -HostPool $HostPool -LogDir C:\AVDLogs -Pester
+    Deploys the configured HostPool objects and runs the module's validation tests.
+.NOTES
+    Run from a domain-connected Azure Windows VM with the ActiveDirectory, DnsServer and
+    GroupPolicy modules available, plus the module's Azure and Microsoft Graph dependencies.
+    The deployment VM's region is read from Azure Instance Metadata Service.
+    Requires permissions to modify AD organizational units, GPOs and DNS forwarders, as well as
+    the Azure and directory resources used by the selected host pool features.
+.LINK
+    Connect-PsAvdAzure
 #>
 function New-PsAvdHostPoolSetup {
     [CmdletBinding(PositionalBinding = $false)]
@@ -12181,7 +12285,7 @@ function New-PsAvdHostPoolBackup {
     return $(Get-Item -Path $JSONFilePath)
 }
 
-#Use the AD OU for generating the RDG file. Had to be called after the AD Object creation (at the end of the processing)
+# Legacy AD-based grouping requires the host pool organizational units to exist first.
 <#
 .SYNOPSIS
     (Legacy) Generates a Remote Desktop Connection Manager (.rdg) file for the host pools.
@@ -12194,8 +12298,12 @@ function New-PsAvdHostPoolBackup {
     The host pool object(s) to include.
 .PARAMETER Credential
     Optional credential to embed for the connections.
-.PARAMETER Open / Install / Update
-    Open the file, download/install RDCMan, or update an existing file rather than recreate it.
+.PARAMETER Open
+    Opens the generated connection file.
+.PARAMETER Install
+    Downloads RDCMan from Sysinternals and extracts it to the Windows system directory.
+.PARAMETER Update
+    Updates the existing connection file when present instead of recreating it.
 #>
 function New-PsAvdRdcManOld {
     [CmdletBinding(PositionalBinding = $false)]
@@ -12420,7 +12528,7 @@ function New-PsAvdRdcManOld {
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Leaving function '$($MyInvocation.MyCommand)'"
 }
 
-#Use the HostPool properties for generating the RDG file. Doesn't required to be called after the AD Object creation. 
+# Groups connections using HostPool properties rather than AD organizational units.
 <#
 .SYNOPSIS
     Generates a Remote Desktop Connection Manager (.rdg) file for the host pools.
@@ -12434,9 +12542,24 @@ function New-PsAvdRdcManOld {
 .PARAMETER HostPool
     The host pool object(s) to include.
 .PARAMETER Credential
-    Optional credential to embed for the connections.
-.PARAMETER Open / Install / Update
-    Open the file, download/install RDCMan, or update an existing file rather than recreate it.
+    Optional logon credential for AD-joined host pools. Microsoft Entra ID-joined host pools use
+    their Key Vault local administrator credential instead, when a Key Vault is configured.
+.PARAMETER Open
+    Opens the generated connection file after generation or installation.
+.PARAMETER Install
+    Downloads RDCMan from Sysinternals and extracts it to the Windows system directory.
+    Requires write access to that directory.
+.PARAMETER Update
+    Preserves the existing connection file when present and replaces the selected host pool nodes.
+    Without this switch, an existing file is recreated.
+.EXAMPLE
+    New-PsAvdRdcMan -HostPool $HostPool -FullName C:\AVD\HostPools.rdg -Update
+    Refreshes the selected host pools in the connection file without recreating the whole file.
+.NOTES
+    Requires Azure access to resolve session hosts and their private IP addresses. Create the
+    output directory before running this command. Embedded passwords are protected with Windows
+    DPAPI using LocalMachine scope, not user scope; protect the file and do not assume that its
+    credentials are portable to another machine.
 #>
 function New-PsAvdRdcMan {
     [CmdletBinding(PositionalBinding = $false)]
