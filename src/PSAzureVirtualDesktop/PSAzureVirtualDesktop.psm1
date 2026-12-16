@@ -1115,6 +1115,7 @@ $MyInvocation.MyCommand.ScriptBlock.Module.OnRemove = {
 #region Function definitions
 
 #region Prerequisites
+
 <#
 .SYNOPSIS
     Ensures an authenticated connection to both Azure and Microsoft Graph.
@@ -1376,6 +1377,7 @@ function Install-PsAvdAvdGpoSettings {
 #From https://www.mdmandgpanswers.com/blogs/view-blog/redirect-to-onedrive-for-business-with-intune-and-group-policy
 #From https://www.it-connect.fr/comment-configurer-le-sso-onedrive-par-gpo/#A_Autoriser_uniquement_la_synchronisation_sur_certains_tenants
 #From https://gpsearch.azurewebsites.net/#13753
+
 <#
 .SYNOPSIS
     Installs the OneDrive administrative template (ADMX/ADML) locally.
@@ -1440,6 +1442,7 @@ function Install-PsAvdOneDriveGpoSettings {
 }
 
 #region Microsoft Entra ID Conditional Access Policies
+
 <#
 .SYNOPSIS
     Creates (idempotently) the Microsoft Entra ID security group used to exclude users from MFA.
@@ -1668,6 +1671,7 @@ function New-PsAvdMFAForAllUsersConditionalAccessPolicy {
 #region Graph API
 
 #From https://github.com/andrew-s-taylor/public/blob/main/Powershell%20Scripts/Intune/function-getallpagination.ps1
+
 <#
 .SYNOPSIS
     Invokes a Microsoft Graph GET request and transparently follows OData paging.
@@ -2189,9 +2193,10 @@ function Set-PsAvdGroupPolicyDefinitionSettingViaGraphAPI {
 
 #region Settings Catalog
 #From https://www.youtube.com/watch?v=LQRXg95qTg0
+
 <#
 .SYNOPSIS
-    Builds the JSON settingInstance object for a single Intune Settings Catalog configuration setting.
+    Builds a settingInstance dictionary for a single Intune Settings Catalog configuration setting.
 .DESCRIPTION
     Translates a Settings Catalog setting definition (and an optional value) into the
     deviceManagementConfigurationSetting structure expected by Microsoft Graph. When enabling, it
@@ -2416,6 +2421,7 @@ function Add-PsAvdCategoryFullPath {
 }
 
 #From https://www.mdmandgpanswers.com/blogs/view-blog/redirect-to-onedrive-for-business-with-intune-and-group-policy
+
 <#
 .SYNOPSIS
     Creates the OneDrive Intune Settings Catalog configuration policy for a host pool and assigns it.
@@ -3113,6 +3119,9 @@ function New-PsAvdAvdIntuneSettingsCatalogConfigurationPolicyViaGraphAPI {
         { $_.FullPath -eq '\Administrative Templates\Windows Components\Remote Desktop Services\Remote Desktop Session Host\Session Time Limits\End session when time limits are reached' } {
             New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI -Settings $AdministrativeTemplatesWindowsComponentsRDSRDSHSessionTimeLimitsConfigurationSettings -Setting $_ -Enable; continue 
         }  
+        { $_.FullPath -eq '\Administrative Templates\Windows Components\Remote Desktop Services\Remote Desktop Session Host\Session Time Limits\Set time limit for logoff of RemoteApp sessions' } {
+            New-PsAvdIntuneSettingsCatalogConfigurationPolicySettingsViaGraphAPI -Settings $AdministrativeTemplatesWindowsComponentsRDSRDSHSessionTimeLimitsConfigurationSettings -Setting $_ -SettingValue '15 minutes' -Enable; continue 
+        }  
         default {
             Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] '$($_.FullPath)' not modified" 
         }  
@@ -3189,6 +3198,7 @@ function New-PsAvdAvdIntuneSettingsCatalogConfigurationPolicyViaGraphAPI {
 #endregion
 
 #region PowerShell Cmdlets
+
 <#
 .SYNOPSIS
     Forces an Intune sync on the managed devices belonging to the given host pool(s).
@@ -3501,14 +3511,15 @@ function Import-PsAvdFSLogixADMXViaCmdlet {
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Leaving function '$($MyInvocation.MyCommand)'"
 }
 #>
+
 <#
 .SYNOPSIS
     Enables or disables a single administrative-template group policy setting in a configuration.
 .DESCRIPTION
     Resolves the definition's presentation values, converts the supplied value (int, string or
     per-label hashtable for multi-valued settings) into the correct Graph presentation value types,
-    and updates the group policy configuration's definition values accordingly. Disabling clears the
-    presentation values.
+    and updates the group policy configuration's definition values and enabled state. Definitions
+    without presentation controls are submitted with an empty presentation-values collection.
 .PARAMETER GroupPolicyDefinition
     The group policy definition to configure.
 .PARAMETER GroupPolicyConfiguration
@@ -3518,7 +3529,7 @@ function Import-PsAvdFSLogixADMXViaCmdlet {
 .PARAMETER Enable
     Enables the definition with the supplied presentation values. Enable is the default parameter set.
 .PARAMETER Disable
-    Disables the definition and clears its presentation values. Cannot be combined with Enable.
+    Disables the definition. Cannot be combined with Enable or Value.
 #>
 function Set-PsAvdGroupPolicyDefinitionSettingViaCmdlet {
     [CmdletBinding(DefaultParameterSetName = 'Enable', PositionalBinding = $false)]
@@ -3610,13 +3621,14 @@ function Set-PsAvdGroupPolicyDefinitionSettingViaCmdlet {
 #endregion 
 
 #region Miscellanous
-#This function was only created because sometimes Set-GPRegistryValue returns "Access Denied" so I implemented a retry.
+
 <#
 .SYNOPSIS
     Sets a Group Policy registry value with retry logic.
 .DESCRIPTION
     Wraps Set-GPRegistryValue in a retry loop (10s back-off) until it succeeds or the timeout is
-    reached, because GPO registry writes can transiently fail right after a GPO is created.
+    reached, because GPO registry writes can transiently fail with "Access Denied" right after a
+    GPO is created.
 .PARAMETER Name
     Display name of the target GPO.
 .PARAMETER Key
@@ -4001,6 +4013,7 @@ function Get-PsAvdLatestOperationalInsightsData {
 }
 
 #From https://stackoverflow.com/questions/63529599/how-to-grant-admin-consent-to-an-azure-aad-app-in-powershell
+
 <#
 .SYNOPSIS
     Grants tenant-wide admin consent to an Entra ID application.
@@ -4868,6 +4881,7 @@ function New-PsAvdHostPoolCredentialKeyVault {
 #endregion
 
 #Based from https://adamtheautomator.com/powershell-random-password/
+
 <#
 .SYNOPSIS
     Generates a random password and checks its character classes against a local rule set.
@@ -5003,7 +5017,8 @@ function Get-PsAvdKeyVaultNameAvailability {
     return $Response
 }
 #>
-#Was coded as an alterative to Expand-AzWvdMsixImage (for testing purpose - no more used in this script)
+# Retained for testing as an alternative to Expand-AzWvdMsixImage; not used by deployment functions.
+
 <#
 .SYNOPSIS
     Expands an MSIX image package via the AVD REST API (alternative to Expand-AzWvdMsixImage).
@@ -5276,6 +5291,7 @@ function Grant-PsAvdADJoinPermission {
 }
 
 #From https://github.com/Azure/azvmimagebuilder/tree/main/solutions/14_Building_Images_WVD
+
 <#
 .SYNOPSIS
     Builds an Azure Compute Gallery with a custom AVD image via Azure VM Image Builder.
@@ -5811,7 +5827,6 @@ function Update-PsAvdSystemAssignedAzVM {
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Leaving function '$($MyInvocation.MyCommand)'"
 }
 
-#Get The Virtual Network Object for the VM executing this function
 <#
 .SYNOPSIS
     Returns the virtual network object that the given VM is connected to.
@@ -5845,7 +5860,6 @@ function Get-AzVMVirtualNetwork {
     return $VMVirtualNetwork
 }
 
-#Get The Virtual Network Object for the VM executing this function
 <#
 .SYNOPSIS
     Returns the subnet config object that the given VM's NIC is attached to.
@@ -5876,7 +5890,6 @@ function Get-AzVMSubnet {
     return $VMSubnet
 }
 
-#Get The Azure VM Compute Object for the VM executing this function
 <#
 .SYNOPSIS
     Returns the Azure Instance Metadata Service 'compute' object for the current VM.
@@ -11906,6 +11919,8 @@ function New-PsAvdHostPoolSetup {
         #From https://admx.help/?Category=Windows_10_2016&Policy=Microsoft.Policies.TerminalServer::TS_Session_End_On_Limit_2
         #From https://gpsearch.azurewebsites.net/default.aspx?policyid=16972&lang=en-US#8093
         $null = Set-PsAvdGPRegistryValue -Name $AVDGPO.DisplayName -Key 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ValueName "fResetBroken" -Type ([Microsoft.Win32.RegistryValueKind]::DWord) -Value 1
+        #From https://gpsearch.azurewebsites.net/default.aspx?policyid=16972&lang=en-US#4899
+        $null = Set-PsAvdGPRegistryValue -Name $AVDGPO.DisplayName -Key 'HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ValueName "RemoteAppLogoffTimeLimit" -Type ([Microsoft.Win32.RegistryValueKind]::DWord) -Value 900000
         #endregion
 
         #region Enable Screen Capture Protection
@@ -12301,6 +12316,7 @@ function New-PsAvdHostPoolBackup {
 }
 
 # Legacy AD-based grouping requires the host pool organizational units to exist first.
+
 <#
 .SYNOPSIS
     (Legacy) Generates a Remote Desktop Connection Manager (.rdg) file for the host pools.
@@ -12544,6 +12560,7 @@ function New-PsAvdRdcManOld {
 }
 
 # Groups connections using HostPool properties rather than AD organizational units.
+
 <#
 .SYNOPSIS
     Generates a Remote Desktop Connection Manager (.rdg) file for the host pools.
@@ -12917,18 +12934,28 @@ function Get-PsAvdAppAttachProfileShare {
     Write-Verbose -Message "[$(Get-Date -Format "yyyy-MM-dd HH:mm:ss")][$($MyInvocation.MyCommand)] Leaving function '$($MyInvocation.MyCommand)'"
 }
 
-#From https://learn.microsoft.com/en-us/azure/virtual-desktop/autoscale-scaling-plan?tabs=powershell
 <#
 .SYNOPSIS
     Creates and assigns autoscale scaling plans for host pools that have scaling enabled.
 .DESCRIPTION
-    For each host pool with ScalingPlan set, creates an AzWvdScalingPlan in the host pool's region
-    and time zone, references the host pool, and adds the appropriate ramp-up/peak/ramp-down/off-peak
-    schedules for pooled (or personal) host pools. Optionally runs Pester tests.
+    For each host pool with ScalingPlan enabled, creates a scaling plan in the host pool's Azure
+    region using the time zone of the computer running this command. Associates the plan with the
+    deployed host pool and creates a Monday-through-Friday schedule for pooled or personal hosts.
+    Sends all scaling-plan diagnostic log categories to the host pool's Log Analytics workspace.
 .PARAMETER HostPool
-    The host pool object(s) to configure scaling plans for.
+    Module HostPool configuration objects whose Azure host pools and Log Analytics workspaces
+    already exist. Objects with ScalingPlan disabled are skipped during plan creation.
 .PARAMETER Pester
-    Run the associated Pester tests.
+    Runs ScalingPlan.Azure.Tests.ps1 against the supplied host pools after configuring the plans.
+.EXAMPLE
+    New-PsAvdScalingPlan -HostPool $HostPool -Pester
+    Configures plans for scaling-enabled host pools, then runs the Azure integration tests.
+.NOTES
+    Requires an authenticated Azure session and permissions to create scaling plans, schedules,
+    and diagnostic settings. Schedule times and thresholds are defined in this function; pooled
+    schedules enable forced user logoff during ramp-down after a 30-minute wait.
+.LINK
+    https://learn.microsoft.com/en-us/azure/virtual-desktop/autoscale-scaling-plan?tabs=powershell
 #>
 function New-PsAvdScalingPlan {
     [CmdletBinding(PositionalBinding = $false)]
@@ -12953,8 +12980,8 @@ function New-PsAvdScalingPlan {
             ResourceGroupName = $ResourceGroupName
             Name              = $ScalingPlanName
             Location          = $CurrentHostPoolWithScalingPlan.Location
-            Description       = $CurrentHostPoolWithScalingPlan.Name
-            FriendlyName      = $CurrentHostPoolWithScalingPlan.Name
+            Description       = $ScalingPlanName
+            FriendlyName      = $ScalingPlanName
             HostPoolType      = $CurrentHostPoolWithScalingPlan.Type
             TimeZone          = (Get-TimeZone).Id
             HostPoolReference = @(@{'hostPoolArmPath' = $AzWvdHostPool.Id; 'scalingPlanEnabled' = $CurrentHostPoolWithScalingPlan.ScalingPlan })
@@ -13091,6 +13118,18 @@ function New-PsAvdScalingPlan {
             $scalingPlanPersonalSchedule = New-AzWvdScalingPlanPersonalSchedule @scalingPlanPersonalScheduleParams
         }
         #endregion
+
+        #region Scaling plan diagnostics to the host pool Log Analytics workspace
+        $Log = New-AzDiagnosticSettingLogSettingsObject -Enabled $true -CategoryGroup allLogs 
+        $LogAnalyticsWorkSpace = Get-AzOperationalInsightsWorkspace -Name $CurrentHostPoolWithScalingPlan.GetLogAnalyticsWorkSpaceName() -ResourceGroupName $CurrentHostPoolWithScalingPlan.GetResourceGroupName()
+        $Params = @{
+            Name        = $ScalingPlanName
+            ResourceId  = $scalingPlan.Id
+            WorkspaceId = $LogAnalyticsWorkSpace.ResourceId 
+            Log         = $Log
+        }
+        $ScalingPlanDiagnosticSetting = New-AzDiagnosticSetting @Params
+        #endregion
     }
     #region Pester Tests for Azure Host Pool - Scaling Plan - Azure Instantiation
     if ($Pester) {
@@ -13108,6 +13147,7 @@ function New-PsAvdScalingPlan {
 }
 
 #From https://learn.microsoft.com/en-us/azure/site-recovery/azure-to-azure-how-to-enable-policy
+
 <#
 .SYNOPSIS
     Enables Azure Site Recovery for host pools via an Azure Policy assignment and remediation.
@@ -13240,6 +13280,7 @@ function New-PsAvdAzureSiteRecoveryPolicyAssignment {
 }
 
 #From https://azure.github.io/azure-monitor-baseline-alerts/patterns/specialized/avd/
+
 <#
 .SYNOPSIS
     Deploys the Azure Monitor Baseline Alerts (AMBA) for AVD pattern for the given host pools.
@@ -14062,8 +14103,14 @@ function Invoke-PsAvdAzVMRunPowerShellScript {
     Accepts pipeline input.
 .PARAMETER HostPool
     The module HostPool object(s) to resolve.
+.INPUTS
+    HostPool[]
+    Module host pool configuration objects.
 .OUTPUTS
     The corresponding AzWvdHostPool objects.
+.EXAMPLE
+    ConvertTo-AzWvdHostPool -HostPool $HostPool | Get-PsAvdHostPoolDirectLaunchUrl
+    Resolves module configuration objects to Azure host pools, then builds their direct-launch URLs.
 #>
 function ConvertTo-AzWvdHostPool {
     [CmdletBinding(PositionalBinding = $false)]
@@ -14085,7 +14132,6 @@ function ConvertTo-AzWvdHostPool {
     }
 }
 
-#From https://learn.microsoft.com/en-us/windows-app/direct-launch-urls?tabs=avd
 <#
 .SYNOPSIS
     Builds Windows App direct-launch URLs for the given AVD host pools.
@@ -14094,11 +14140,21 @@ function ConvertTo-AzWvdHostPool {
     then constructs the Windows App direct-launch URL(s) for the published resources. Optionally opens
     the URL(s) in a browser.
 .PARAMETER HostPool
-    The Azure AVD host pool object(s) to generate direct-launch URLs for. Accepts pipeline input.
+    Deployed Azure host pool objects returned by Get-AzWvdHostPool or ConvertTo-AzWvdHostPool.
+    Accepts pipeline input; module HostPool configuration objects must first be converted.
 .PARAMETER Browse
-    Open the generated URL(s) in the default browser.
+    Opens the generated URL(s) in the default browser and still returns the result objects.
+.INPUTS
+    Microsoft.Azure.PowerShell.Cmdlets.DesktopVirtualization.Models.HostPool[]
+    Deployed Azure host pool objects.
 .OUTPUTS
-    The generated direct-launch URL(s).
+    System.Management.Automation.PSCustomObject
+    Objects with HostPoolName and URI properties containing the host pool name and direct-launch URL.
+.EXAMPLE
+    Get-AzWvdHostPool -ResourceGroupName 'rg-avd' | Get-PsAvdHostPoolDirectLaunchUrl -Browse
+    Returns direct-launch information for the Azure host pools and opens their URLs.
+.LINK
+    https://learn.microsoft.com/en-us/windows-app/direct-launch-urls?tabs=avd
 #>
 function Get-PsAvdHostPoolDirectLaunchUrl {
 

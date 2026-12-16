@@ -4,16 +4,51 @@ param (
 )
 
 BeforeDiscovery {
-    $ScalingPlanHostPools = $HostPool | Where-Object -FilterScript {$_.ScalingPlan} 
+    $ScalingPlanHostPools = $HostPool | Where-Object -FilterScript {
+        $_.ScalingPlan
+    }
 }
 
 Describe "<_.Name> HostPool - ScalingPlans" -ForEach $ScalingPlanHostPools {
-        BeforeEach {
-            $ScalingPlan = Get-AzWvdScalingPlan -HostPoolName $_.Name -ResourceGroupName $_.GetResourceGroupName() -ErrorAction Ignore
+
+    BeforeAll {
+        $ScalingPlanParams = @{
+            HostPoolName      = $_.Name
+            ResourceGroupName = $_.GetResourceGroupName()
+            ErrorAction       = 'SilentlyContinue'
         }
-        Context '<_.Name>' {
-            It  '<_.Name> HostPool has the right ScalingPlan' {
-                $ScalingPlan.Name | Should -Be $_.GetAzAvdScalingPlanName() #-ErrorAction Stop
+
+        $ScalingPlan = Get-AzWvdScalingPlan @ScalingPlanParams
+
+        $DiagnosticSettings = if ($ScalingPlan) {
+            @(Get-AzDiagnosticSetting -ResourceId $ScalingPlan.Id -ErrorAction SilentlyContinue)
+        }
+        else {
+            @()
+        }
+    }
+
+    Context '<_.Name>' {
+
+        It '<_.Name> HostPool has the right ScalingPlan' {
+            $ScalingPlan.Name | Should -Be $_.GetAzAvdScalingPlanName()
+        }
+
+        It 'ScalingPlan has allLogs enabled and sends logs to a LAW' {
+
+            $MatchingSettings = @(
+                $DiagnosticSettings | Where-Object {
+                    $_.WorkspaceId -and
+                    @(
+                        $_.Log | Where-Object {
+                            $_.CategoryGroup -eq 'allLogs' -and
+                            $_.Enabled -eq $true
+                        }
+                    ).Count -gt 0
+                }
+            )
+
+            $MatchingSettings.Count | Should -BeGreaterThan 0
         }
     }
 }
